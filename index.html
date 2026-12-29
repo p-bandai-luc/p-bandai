@@ -3,11 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
+
     <!-- クローラー除け・AI学習ブロック用のメタタグ -->
-    <meta name="robots" content="noindex, nofollow">
-    <meta name="robots" content="noai, odncpa">
-    
+    <meta name="robots" content="noindex, nofollow, noai, odncpa">
+
     <title>P-Bandai Item List</title>
     <style>
         body {
@@ -111,6 +110,7 @@
             color: #666;
             display: flex;
             gap: 15px;
+            flex-wrap: wrap;
         }
         .price { font-weight: bold; color: #d9534f; }
         .cart-buttons {
@@ -140,25 +140,24 @@
             <h2>認証が必要です</h2>
             <input type="text" id="username" placeholder="ユーザー名 (ID)">
             <input type="password" id="password" placeholder="パスワード">
-            <button onclick="checkAuth()">ログイン</button>
+            <button type="button" onclick="checkAuth()">ログイン</button>
             <div id="error-msg">IDまたはパスワードが違います</div>
         </div>
     </div>
 
     <!-- メインコンテンツ -->
     <div id="main-content">
-        <h1>プレミアムバンダイ 最新アイテム (Top 10)</h1>
+        <h1>プレミアムバンダイ 最新アイテム (Top 15)</h1>
         <div id="item-container">
             <div class="no-data">データを読み込んでいます...</div>
         </div>
     </div>
 
-    <!-- スクリプトを確実にグローバルに定義 -->
     <script>
         const CORRECT_USER = "gunpla";
         const CORRECT_PASS = "gunplaAAA";
+        const DISPLAY_LIMIT = 15;
 
-        // グローバルスコープに配置して onclick から確実に呼び出せるようにする
         window.checkAuth = function() {
             const userInput = document.getElementById('username').value.trim();
             const passInput = document.getElementById('password').value.trim();
@@ -169,10 +168,8 @@
                 document.getElementById('main-content').style.display = 'block';
                 sessionStorage.setItem('isLoggedIn', 'true');
                 loadData();
-            } else {
-                if (errorMsg) {
-                    errorMsg.style.display = 'block';
-                }
+            } else if (errorMsg) {
+                errorMsg.style.display = 'block';
             }
         };
 
@@ -186,18 +183,29 @@
 
         async function loadData() {
             const container = document.getElementById('item-container');
+            const jsonUrl = `./data/data.json?t=${Date.now()}`;
+
             try {
-                const response = await fetch(`./data/data.json?t=${Date.now()}`);
-                if (!response.ok) throw new Error('データの取得に失敗しました。');
-                
-                const items = await response.json();
-                if (!items || items.length === 0) {
+                const response = await fetch(jsonUrl);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status} (${jsonUrl})`);
+                }
+
+                const rawText = await response.text();
+                let items;
+                try {
+                    items = JSON.parse(rawText);
+                } catch (parseErr) {
+                    throw new Error(`JSONパース失敗: ${parseErr.message}`);
+                }
+
+                if (!Array.isArray(items) || items.length === 0) {
                     container.innerHTML = '<div class="no-data">表示するデータがありません。</div>';
                     return;
                 }
 
                 container.innerHTML = '';
-                items.slice(0, 10).forEach(item => {
+                items.slice(0, DISPLAY_LIMIT).forEach(item => {
                     const card = document.createElement('div');
                     card.className = 'item-card';
 
@@ -208,19 +216,30 @@
                     titleLink.className = 'item-title';
                     titleLink.href = item.item_url || '#';
                     titleLink.target = '_blank';
+                    titleLink.rel = 'noopener noreferrer';
                     titleLink.textContent = item.title || '名称不明';
                     infoDiv.appendChild(titleLink);
 
                     const metaDiv = document.createElement('div');
                     metaDiv.className = 'item-meta';
-                    metaDiv.innerHTML = `<span class="price">${item.price || ''}</span><span>取得日時: ${item.date || ''}</span>`;
+
+                    const priceSpan = document.createElement('span');
+                    priceSpan.className = 'price';
+                    priceSpan.textContent = item.price || '';
+
+                    const dateSpan = document.createElement('span');
+                    dateSpan.textContent = `取得日時: ${item.date || ''}`;
+
+                    metaDiv.appendChild(priceSpan);
+                    metaDiv.appendChild(dateSpan);
                     infoDiv.appendChild(metaDiv);
                     card.appendChild(infoDiv);
 
                     const buttonsDiv = document.createElement('div');
                     buttonsDiv.className = 'cart-buttons';
 
-                    const maxQty = item.max || 1;
+                    const parsedMax = Number(item.max);
+                    const maxQty = Number.isFinite(parsedMax) && parsedMax > 0 ? Math.min(parsedMax, 20) : 1;
                     const orderNo = item.orderNo;
 
                     if (orderNo) {
@@ -232,8 +251,9 @@
                             btn.className = 'cart-btn';
                             btn.href = cartUrl;
                             btn.target = '_blank';
+                            btn.rel = 'noopener noreferrer';
                             btn.textContent = `${qty}個`;
-                            
+
                             buttonsDiv.appendChild(btn);
                         }
                     } else {
@@ -243,7 +263,6 @@
                     card.appendChild(buttonsDiv);
                     container.appendChild(card);
                 });
-
             } catch (error) {
                 console.error(error);
                 container.innerHTML = `<div class="no-data" style="color:red;">データの読み込みに失敗しました: ${error.message}</div>`;
