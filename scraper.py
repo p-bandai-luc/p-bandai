@@ -30,7 +30,7 @@ def main():
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
-            headless=True,
+            headless=False,
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--disable-infobars",
@@ -95,14 +95,15 @@ def main():
                             if detected_max is not None:
                                 max_val = detected_max
 
-                            # orderno が取れなかった場合、最大3回までリトライ
+                            # orderno が取れなかった場合、ページを再読み込みして最大3回までリトライ
                             for retry in range(1, MAX_ORDER_RETRIES + 1):
                                 if order_no:
                                     break
-                                print(f"  orderno empty. Retry {retry}/{MAX_ORDER_RETRIES}...")
-                                page.wait_for_timeout(3000)
-                                page.evaluate("window.scrollBy(0, 200)")
-                                page.wait_for_timeout(1000)
+                                print(f"  orderno empty. Reloading & Retry {retry}/{MAX_ORDER_RETRIES}...")
+                                page.reload(timeout=30000)
+                                page.wait_for_timeout(5000)
+                                page.evaluate("window.scrollBy(0, 400)")
+                                page.wait_for_timeout(1500)
 
                                 retry_order_no, retry_max = get_order_no_and_max(page)
                                 if retry_order_no:
