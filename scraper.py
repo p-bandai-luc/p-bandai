@@ -100,7 +100,7 @@ def main():
                                 if order_no:
                                     break
                                 print(f"  orderno empty. Reloading & Retry {retry}/{MAX_ORDER_RETRIES}...")
-                                page.reload(timeout=30000)
+                                page.goto(item_url, timeout=30000)
                                 page.wait_for_timeout(5000)
                                 page.evaluate("window.scrollBy(0, 400)")
                                 page.wait_for_timeout(1500)
