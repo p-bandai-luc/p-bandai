@@ -58,6 +58,14 @@ def return_to_list(page, list_url):
     page.wait_for_timeout(3000)
 
 
+def log_page_html_len(page, tag=""):
+    try:
+        html = page.content()
+        print(f"  [{tag}] html_len={len(html)}")
+    except Exception as e:
+        print(f"  [{tag}] content error: {e}")
+
+
 def main():
     scraped_data = []
     jst = timezone(timedelta(hours=+9), "JST")
@@ -82,6 +90,17 @@ def main():
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
         page = context.new_page()
+
+        page.on(
+            "response",
+            lambda res: print(f"  [RES] {res.status} {res.url}")
+            if res.status >= 400 and "p-bandai.jp" in res.url
+            else None,
+        )
+        page.on(
+            "requestfailed",
+            lambda req: print(f"  [FAIL] {req.url} {req.failure}"),
+        )
 
         try:
             print(f"Accessing URL: {TARGET_URL}")
@@ -119,6 +138,7 @@ def main():
                             page.evaluate("window.scrollBy(0, 400)")
                             page.wait_for_timeout(1500)
                             print(f"  mode={mode} url={page.url} title={page.title()}")
+                            log_page_html_len(page, "init")
 
                             order_no, detected_max = get_order_no_and_max(page)
                             if detected_max is not None:
@@ -136,6 +156,7 @@ def main():
                                 page.evaluate("window.scrollBy(0, 400)")
                                 page.wait_for_timeout(1500)
                                 print(f"  retry={retry} mode={retry_mode} url={page.url} title={page.title()}")
+                                log_page_html_len(page, f"retry={retry}")
 
                                 retry_order_no, retry_max = get_order_no_and_max(page)
                                 if retry_order_no:
