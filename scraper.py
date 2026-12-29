@@ -7,7 +7,8 @@ from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://p-bandai.jp/chara/c0010/?q=&q2=&C1=c0010&C2=S0004%2CS0075&C3=&C4=&C5=&C6=&C7=&C8=&p=&c=60&sort=1&exact_dictionary_list=&page=1&search_on_flg=1&select_sc=&op_sf=0&op_cate=&op_cname=&op_ckana="
 ITEM_LIMIT = 15
-MAX_ORDER_RETRIES = 5
+MAX_ORDER_RETRIES = 3
+
 
 def get_order_no_and_max(page):
     order_no = ""
@@ -24,10 +25,43 @@ def get_order_no_and_max(page):
 
     return order_no, max_val
 
+
+def open_item_from_list_or_goto(page, list_url, item_url):
+    path_part = item_url.replace("https://p-bandai.jp", "")
+    if path_part:
+        link = page.locator(f'a[href*="{path_part}"]').first
+        if link.count() > 0:
+            try:
+                link.scroll_into_view_if_needed(timeout=5000)
+                page.wait_for_timeout(random.randint(300, 900))
+                link.click(timeout=15000)
+                page.wait_for_load_state("domcontentloaded", timeout=30000)
+                return "click"
+            except Exception:
+                pass
+
+    page.goto(item_url, referer=list_url, wait_until="domcontentloaded", timeout=30000)
+    return "goto"
+
+
+def return_to_list(page, list_url):
+    try:
+        page.go_back(wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(2500)
+        ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
+        if isinstance(ga_items, list) and len(ga_items) > 0:
+            return
+    except Exception:
+        pass
+
+    page.goto(list_url, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(3000)
+
+
 def main():
     scraped_data = []
-    jst = timezone(timedelta(hours=+9), 'JST')
-    now_str = datetime.now(jst).strftime('%Y-%m-%d %H:%M')
+    jst = timezone(timedelta(hours=+9), "JST")
+    now_str = datetime.now(jst).strftime("%Y-%m-%d %H:%M")
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -35,27 +69,27 @@ def main():
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--disable-infobars",
-                "--start-maximized"
-            ]
+                "--start-maximized",
+            ],
         )
-        
+
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             viewport={"width": 1280, "height": 900},
             locale="ja-JP",
-            java_script_enabled=True
+            java_script_enabled=True,
         )
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
-        
+
         page = context.new_page()
-        
+
         try:
             print(f"Accessing URL: {TARGET_URL}")
-            page.goto(TARGET_URL, timeout=60000)
+            page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
 
             ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
-            
+
             if ga_items and isinstance(ga_items, list):
                 target_items = ga_items[:ITEM_LIMIT]
                 total_items = len(target_items)
@@ -63,9 +97,9 @@ def main():
 
                 for index, item in enumerate(target_items, 1):
                     raw_name = item.get("item_name", "")
-                    clean_name = re.sub(r'^\d+_', '', raw_name)
+                    clean_name = re.sub(r"^\d+_", "", raw_name)
                     item_url = item.get("item_category5", "")
-                    
+
                     price_val = item.get("price", "")
                     price_str = f"¥{int(price_val):,}" if str(price_val).isdigit() else price_val
 
@@ -75,17 +109,16 @@ def main():
                     if item_url:
                         print(f"[{index}/{total_items}] Processing: {clean_name}")
                         try:
-                            context.clear_cookies()
-                            
                             sleep_sec = random.uniform(5.0, 8.0)
                             print(f"  Waiting {sleep_sec:.1f}s...")
                             page.wait_for_timeout(int(sleep_sec * 1000))
 
-                            page.goto(item_url, timeout=30000)
+                            mode = open_item_from_list_or_goto(page, TARGET_URL, item_url)
                             page.wait_for_timeout(10000)
 
                             page.evaluate("window.scrollBy(0, 400)")
                             page.wait_for_timeout(1500)
+                            print(f"  mode={mode} url={page.url} title={page.title()}")
 
                             order_no, detected_max = get_order_no_and_max(page)
                             if detected_max is not None:
@@ -94,13 +127,15 @@ def main():
                             for retry in range(1, MAX_ORDER_RETRIES + 1):
                                 if order_no:
                                     break
-                                print(f"  orderno empty. Goto Retry {retry}/{MAX_ORDER_RETRIES}: {item_url}")
-                                context.clear_cookies()
+                                print(f"  orderno empty. Retry {retry}/{MAX_ORDER_RETRIES} via list/goto...")
+                                return_to_list(page, TARGET_URL)
                                 page.wait_for_timeout(random.randint(2000, 4000))
-                                page.goto(item_url, wait_until="domcontentloaded", timeout=30000)
-                                page.wait_for_timeout(5000)
+
+                                retry_mode = open_item_from_list_or_goto(page, TARGET_URL, item_url)
+                                page.wait_for_timeout(7000)
                                 page.evaluate("window.scrollBy(0, 400)")
                                 page.wait_for_timeout(1500)
+                                print(f"  retry={retry} mode={retry_mode} url={page.url} title={page.title()}")
 
                                 retry_order_no, retry_max = get_order_no_and_max(page)
                                 if retry_order_no:
@@ -110,14 +145,15 @@ def main():
 
                             print(f"orderno:{order_no} max:{max_val}")
 
-                            page.goto(TARGET_URL, timeout=30000)
-                            page.wait_for_timeout(3000)
+                            return_to_list(page, TARGET_URL)
 
                         except Exception as e:
                             print(f"  Error fetching detail page: {e}")
                             try:
-                                page.goto(TARGET_URL, timeout=30000)
-                            except:
+                                context.clear_cookies()
+                                page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=30000)
+                                page.wait_for_timeout(3000)
+                            except Exception:
                                 pass
 
                     scraped_data.append({
@@ -126,7 +162,7 @@ def main():
                         "item_url": item_url,
                         "orderNo": order_no,
                         "max": max_val,
-                        "date": now_str
+                        "date": now_str,
                     })
             else:
                 print("ga_items is not defined.")
@@ -140,8 +176,8 @@ def main():
     output_dir.mkdir(exist_ok=True)
     with open(output_dir / "data.json", "w", encoding="utf-8") as f:
         json.dump(scraped_data, f, ensure_ascii=False, indent=2)
-    
+
     print(f"Saved {len(scraped_data)} items to data.json")
 
-if __name__ == "__main__":
-    main()
+
+if __name__ == "__main
