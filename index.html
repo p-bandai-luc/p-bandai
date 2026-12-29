@@ -123,10 +123,11 @@
             background-color: #f0ad4e;
             color: #fff;
             padding: 6px 12px;
+            border: none;
             border-radius: 4px;
-            text-decoration: none;
             font-size: 0.85rem;
             font-weight: bold;
+            cursor: pointer;
         }
         .cart-btn:hover { background-color: #ec971f; }
         .no-data { text-align: center; color: #888; padding: 40px; }
@@ -166,108 +167,4 @@
             if (userInput === CORRECT_USER && passInput === CORRECT_PASS) {
                 document.getElementById('auth-screen').style.display = 'none';
                 document.getElementById('main-content').style.display = 'block';
-                sessionStorage.setItem('isLoggedIn', 'true');
-                loadData();
-            } else if (errorMsg) {
-                errorMsg.style.display = 'block';
-            }
-        };
-
-        window.onload = function() {
-            if (sessionStorage.getItem('isLoggedIn') === 'true') {
-                document.getElementById('auth-screen').style.display = 'none';
-                document.getElementById('main-content').style.display = 'block';
-                loadData();
-            }
-        };
-
-        async function loadData() {
-            const container = document.getElementById('item-container');
-            const jsonUrl = `./data/data.json?t=${Date.now()}`;
-
-            try {
-                const response = await fetch(jsonUrl);
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status} (${jsonUrl})`);
-                }
-
-                const rawText = await response.text();
-                let items;
-                try {
-                    items = JSON.parse(rawText);
-                } catch (parseErr) {
-                    throw new Error(`JSONパース失敗: ${parseErr.message}`);
-                }
-
-                if (!Array.isArray(items) || items.length === 0) {
-                    container.innerHTML = '<div class="no-data">表示するデータがありません。</div>';
-                    return;
-                }
-
-                container.innerHTML = '';
-                items.slice(0, DISPLAY_LIMIT).forEach(item => {
-                    const card = document.createElement('div');
-                    card.className = 'item-card';
-
-                    const infoDiv = document.createElement('div');
-                    infoDiv.className = 'item-info';
-
-                    const titleLink = document.createElement('a');
-                    titleLink.className = 'item-title';
-                    titleLink.href = item.item_url || '#';
-                    titleLink.target = '_blank';
-                    titleLink.rel = 'noopener noreferrer';
-                    titleLink.textContent = item.title || '名称不明';
-                    infoDiv.appendChild(titleLink);
-
-                    const metaDiv = document.createElement('div');
-                    metaDiv.className = 'item-meta';
-
-                    const priceSpan = document.createElement('span');
-                    priceSpan.className = 'price';
-                    priceSpan.textContent = item.price || '';
-
-                    const dateSpan = document.createElement('span');
-                    dateSpan.textContent = `取得日時: ${item.date || ''}`;
-
-                    metaDiv.appendChild(priceSpan);
-                    metaDiv.appendChild(dateSpan);
-                    infoDiv.appendChild(metaDiv);
-                    card.appendChild(infoDiv);
-
-                    const buttonsDiv = document.createElement('div');
-                    buttonsDiv.className = 'cart-buttons';
-
-                    const parsedMax = Number(item.max);
-                    const maxQty = Number.isFinite(parsedMax) && parsedMax > 0 ? Math.min(parsedMax, 20) : 1;
-                    const orderNo = item.orderNo;
-
-                    if (orderNo) {
-                        for (let qty = 1; qty <= maxQty; qty++) {
-                            const cartObj = { [orderNo]: qty };
-                            const cartUrl = `https://p-bandai.jp/direct_cart_add?orderNos=${encodeURIComponent(JSON.stringify(cartObj))}`;
-
-                            const btn = document.createElement('a');
-                            btn.className = 'cart-btn';
-                            btn.href = cartUrl;
-                            btn.target = '_blank';
-                            btn.rel = 'noopener noreferrer';
-                            btn.textContent = `${qty}個`;
-
-                            buttonsDiv.appendChild(btn);
-                        }
-                    } else {
-                        buttonsDiv.innerHTML = '<span style="font-size:0.85rem; color:#999;">注文番号なし</span>';
-                    }
-
-                    card.appendChild(buttonsDiv);
-                    container.appendChild(card);
-                });
-            } catch (error) {
-                console.error(error);
-                container.innerHTML = `<div class="no-data" style="color:red;">データの読み込みに失敗しました: ${error.message}</div>`;
-            }
-        }
-    </script>
-</body>
-</html>
+                sessionStorage.setItem('isLogged
