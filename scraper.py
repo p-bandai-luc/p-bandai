@@ -8,7 +8,8 @@ from playwright.sync_api import sync_playwright
 TARGET_URL = "https://p-bandai.jp/chara/c0010/?q=&q2=&C1=c0010&C2=S0004%2CS0075&C3=&C4=&C5=&C6=&C7=&C8=&p=&c=60&sort=1&exact_dictionary_list=&page=1&search_on_flg=1&select_sc=&op_sf=0&op_cate=&op_cname=&op_ckana="
 ITEM_LIMIT = 15
 MAX_LIST_RETRIES = 3
-MAX_ORDER_RETRIES = 3
+MAX_ORDER_RETRIES = 1
+EMPTY_HTML_THRESHOLD = 500
 
 
 def get_order_no_and_max(page):
@@ -27,13 +28,24 @@ def get_order_no_and_max(page):
     return order_no, max_val
 
 
+def log_page_html_state(page, tag=""):
+    try:
+        html = page.content()
+        head = repr(html[:200])
+        print(f"  [{tag}] html_len={len(html)} head={head}")
+        return len(html)
+    except Exception as e:
+        print(f"  [{tag}] content error: {e}")
+        return 0
+
+
 def load_list_items(context, page, list_url, max_retries=MAX_LIST_RETRIES):
     for attempt in range(1, max_retries + 1):
         try:
             print(f"Accessing list URL (attempt {attempt}/{max_retries}): {list_url}")
             if attempt > 1:
                 context.clear_cookies()
-                page.wait_for_timeout(random.randint(3000, 6000))
+                page.wait_for_timeout(random.randint(4000, 7000))
 
             page.goto(list_url, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
@@ -47,8 +59,11 @@ def load_list_items(context, page, list_url, max_retries=MAX_LIST_RETRIES):
                 pass
 
             ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
-            print(f"  [list] url={page.url} title={page.title()} ga_items_len={len(ga_items) if isinstance(ga_items, list) else 0}")
-            log_page_html_len(page, f"list attempt={attempt}")
+            print(
+                f"  [list] url={page.url} title={page.title()} "
+                f"ga_items_len={len(ga_items) if isinstance(ga_items, list) else 0}"
+            )
+            log_page_html_state(page, f"list attempt={attempt}")
 
             if isinstance(ga_items, list) and len(ga_items) > 0:
                 return ga_items
@@ -65,7 +80,7 @@ def open_item_from_list_or_goto(page, list_url, item_url):
         if link.count() > 0:
             try:
                 link.scroll_into_view_if_needed(timeout=5000)
-                page.wait_for_timeout(random.randint(300, 900))
+                page.wait_for_timeout(random.randint(500, 1200))
                 link.click(timeout=15000)
                 page.wait_for_load_state("domcontentloaded", timeout=30000)
                 return "click"
@@ -77,31 +92,15 @@ def open_item_from_list_or_goto(page, list_url, item_url):
 
 
 def return_to_list(page, list_url):
-    try:
-        page.go_back(wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(2500)
-        ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
-        if isinstance(ga_items, list) and len(ga_items) > 0:
-            return
-    except Exception:
-        pass
-
     page.goto(list_url, wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(3000)
-
-
-def log_page_html_len(page, tag=""):
-    try:
-        html = page.content()
-        print(f"  [{tag}] html_len={len(html)}")
-    except Exception as e:
-        print(f"  [{tag}] content error: {e}")
+    page.wait_for_timeout(3500)
 
 
 def main():
     scraped_data = []
     jst = timezone(timedelta(hours=+9), "JST")
     now_str = datetime.now(jst).strftime("%Y-%m-%d %H:%M")
+    consecutive_empty = 0
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -131,7 +130,9 @@ def main():
         )
         page.on(
             "requestfailed",
-            lambda req: print(f"  [FAIL] {req.url} {req.failure}"),
+            lambda req: print(f"  [FAIL] {req.url} {req.failure}")
+            if not req.url.startswith("chrome-extension://")
+            else None,
         )
 
         try:
@@ -156,50 +157,61 @@ def main():
                     if item_url:
                         print(f"[{index}/{total_items}] Processing: {clean_name}")
                         try:
-                            sleep_sec = random.uniform(5.0, 8.0)
+                            sleep_sec = random.uniform(12.0, 20.0)
                             print(f"  Waiting {sleep_sec:.1f}s...")
                             page.wait_for_timeout(int(sleep_sec * 1000))
 
                             mode = open_item_from_list_or_goto(page, TARGET_URL, item_url)
-                            page.wait_for_timeout(10000)
+                            page.wait_for_timeout(8000)
 
-                            page.evaluate("window.scrollBy(0, 400)")
-                            page.wait_for_timeout(1500)
                             print(f"  mode={mode} url={page.url} title={page.title()}")
-                            log_page_html_len(page, "init")
+                            html_len = log_page_html_state(page, "init")
 
-                            order_no, detected_max = get_order_no_and_max(page)
-                            if detected_max is not None:
-                                max_val = detected_max
+                            if html_len >= EMPTY_HTML_THRESHOLD:
+                                page.evaluate("window.scrollBy(0, 400)")
+                                page.wait_for_timeout(1500)
+                                order_no, detected_max = get_order_no_and_max(page)
+                                if detected_max is not None:
+                                    max_val = detected_max
 
                             for retry in range(1, MAX_ORDER_RETRIES + 1):
                                 if order_no:
                                     break
-                                print(f"  orderno empty. Retry {retry}/{MAX_ORDER_RETRIES} via list/goto...")
+                                print(f"  orderno empty. Retry {retry}/{MAX_ORDER_RETRIES} via list...")
                                 return_to_list(page, TARGET_URL)
-                                page.wait_for_timeout(random.randint(2000, 4000))
+                                page.wait_for_timeout(random.randint(6000, 10000))
 
                                 retry_mode = open_item_from_list_or_goto(page, TARGET_URL, item_url)
-                                page.wait_for_timeout(7000)
-                                page.evaluate("window.scrollBy(0, 400)")
-                                page.wait_for_timeout(1500)
+                                page.wait_for_timeout(8000)
                                 print(f"  retry={retry} mode={retry_mode} url={page.url} title={page.title()}")
-                                log_page_html_len(page, f"retry={retry}")
+                                html_len = log_page_html_state(page, f"retry={retry}")
 
-                                retry_order_no, retry_max = get_order_no_and_max(page)
-                                if retry_order_no:
-                                    order_no = retry_order_no
-                                if retry_max is not None and retry_max > max_val:
-                                    max_val = retry_max
+                                if html_len >= EMPTY_HTML_THRESHOLD:
+                                    page.evaluate("window.scrollBy(0, 400)")
+                                    page.wait_for_timeout(1500)
+                                    retry_order_no, retry_max = get_order_no_and_max(page)
+                                    if retry_order_no:
+                                        order_no = retry_order_no
+                                    if retry_max is not None and retry_max > max_val:
+                                        max_val = retry_max
+
+                            if html_len < EMPTY_HTML_THRESHOLD:
+                                consecutive_empty += 1
+                            else:
+                                consecutive_empty = 0
 
                             print(f"orderno:{order_no} max:{max_val}")
+
+                            if consecutive_empty >= 3:
+                                print("  3 consecutive empty detail pages. Cooling down 60s...")
+                                page.wait_for_timeout(60000)
+                                consecutive_empty = 0
 
                             return_to_list(page, TARGET_URL)
 
                         except Exception as e:
                             print(f"  Error fetching detail page: {e}")
                             try:
-                                context.clear_cookies()
                                 page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=30000)
                                 page.wait_for_timeout(3000)
                             except Exception:
