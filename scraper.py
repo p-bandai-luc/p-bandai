@@ -180,4 +180,5 @@ def main():
     print(f"Saved {len(scraped_data)} items to data.json")
 
 
-if __name__ == "__main
+if __name__ == "__main__":
+    main()
