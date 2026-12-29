@@ -6,6 +6,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://p-bandai.jp/chara/c0010/?q=&q2=&C1=c0010&C2=S0004%2CS0075&C3=&C4=&C5=&C6=&C7=&C8=&p=&c=60&sort=1&exact_dictionary_list=&page=1&search_on_flg=1&select_sc=&op_sf=0&op_cate=&op_cname=&op_ckana="
+ITEM_LIMIT = 15
 MAX_ORDER_RETRIES = 3
 
 def get_order_no_and_max(page):
@@ -46,7 +47,6 @@ def main():
         )
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
         
-        # 1つのタブ（ページ）だけで最初から最後まで処理する
         page = context.new_page()
         
         try:
@@ -54,12 +54,12 @@ def main():
             page.goto(TARGET_URL, timeout=60000)
             page.wait_for_timeout(5000)
 
-            # 一覧ページから ga_items を取得
             ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
             
             if ga_items and isinstance(ga_items, list):
-                target_items = ga_items[:10]
-                print(f"Found {len(ga_items)} items total. Processing top {len(target_items)} items...")
+                target_items = ga_items[:ITEM_LIMIT]
+                total_items = len(target_items)
+                print(f"Found {len(ga_items)} items total. Processing top {total_items} items...")
 
                 for index, item in enumerate(target_items, 1):
                     raw_name = item.get("item_name", "")
@@ -73,21 +73,17 @@ def main():
                     max_val = 1
 
                     if item_url:
-                        print(f"[{index}/10] Processing: {clean_name}")
+                        print(f"[{index}/{total_items}] Processing: {clean_name}")
                         try:
-                            # ★ 個別ページに行く前にキャッシュやクッキーをクリアして綺麗にする
                             context.clear_cookies()
                             
-                            # ランダムなウェート
                             sleep_sec = random.uniform(5.0, 8.0)
                             print(f"  Waiting {sleep_sec:.1f}s...")
                             page.wait_for_timeout(int(sleep_sec * 1000))
 
-                            # ★ 新しいタブを開かず、既存のページで直接リンク先に移動する
                             page.goto(item_url, timeout=30000)
                             page.wait_for_timeout(10000)
 
-                            # 人間らしい動きを模倣
                             page.evaluate("window.scrollBy(0, 400)")
                             page.wait_for_timeout(1500)
 
@@ -95,12 +91,13 @@ def main():
                             if detected_max is not None:
                                 max_val = detected_max
 
-                            # orderno が取れなかった場合、ページを再読み込みして最大3回までリトライ
                             for retry in range(1, MAX_ORDER_RETRIES + 1):
                                 if order_no:
                                     break
-                                print(f"  orderno empty. Reloading & Retry {retry}/{MAX_ORDER_RETRIES}...")
-                                page.goto(item_url, timeout=30000)
+                                print(f"  orderno empty. Goto Retry {retry}/{MAX_ORDER_RETRIES}: {item_url}")
+                                context.clear_cookies()
+                                page.wait_for_timeout(random.randint(2000, 4000))
+                                page.goto(item_url, wait_until="domcontentloaded", timeout=30000)
                                 page.wait_for_timeout(5000)
                                 page.evaluate("window.scrollBy(0, 400)")
                                 page.wait_for_timeout(1500)
@@ -113,13 +110,11 @@ def main():
 
                             print(f"orderno:{order_no} max:{max_val}")
 
-                            # 次のループのために一覧ページへ戻る
                             page.goto(TARGET_URL, timeout=30000)
                             page.wait_for_timeout(3000)
 
                         except Exception as e:
                             print(f"  Error fetching detail page: {e}")
-                            # エラーが起きた場合も一覧ページに戻して復帰を試みる
                             try:
                                 page.goto(TARGET_URL, timeout=30000)
                             except:
