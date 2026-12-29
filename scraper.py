@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://p-bandai.jp/chara/c0010/?q=&q2=&C1=c0010&C2=S0004%2CS0075&C3=&C4=&C5=&C6=&C7=&C8=&p=&c=60&sort=1&exact_dictionary_list=&page=1&search_on_flg=1&select_sc=&op_sf=0&op_cate=&op_cname=&op_ckana="
 ITEM_LIMIT = 15
+MAX_LIST_RETRIES = 3
 MAX_ORDER_RETRIES = 3
 
 
@@ -24,6 +25,37 @@ def get_order_no_and_max(page):
         max_val = max(valid_qtys)
 
     return order_no, max_val
+
+
+def load_list_items(context, page, list_url, max_retries=MAX_LIST_RETRIES):
+    for attempt in range(1, max_retries + 1):
+        try:
+            print(f"Accessing list URL (attempt {attempt}/{max_retries}): {list_url}")
+            if attempt > 1:
+                context.clear_cookies()
+                page.wait_for_timeout(random.randint(3000, 6000))
+
+            page.goto(list_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(5000)
+
+            try:
+                page.wait_for_function(
+                    "() => typeof ga_items !== 'undefined' && Array.isArray(ga_items) && ga_items.length > 0",
+                    timeout=10000,
+                )
+            except Exception:
+                pass
+
+            ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
+            print(f"  [list] url={page.url} title={page.title()} ga_items_len={len(ga_items) if isinstance(ga_items, list) else 0}")
+            log_page_html_len(page, f"list attempt={attempt}")
+
+            if isinstance(ga_items, list) and len(ga_items) > 0:
+                return ga_items
+        except Exception as e:
+            print(f"  [list] attempt {attempt} error: {e}")
+
+    return None
 
 
 def open_item_from_list_or_goto(page, list_url, item_url):
@@ -103,11 +135,7 @@ def main():
         )
 
         try:
-            print(f"Accessing URL: {TARGET_URL}")
-            page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(5000)
-
-            ga_items = page.evaluate("typeof ga_items !== 'undefined' ? ga_items : null")
+            ga_items = load_list_items(context, page, TARGET_URL, MAX_LIST_RETRIES)
 
             if ga_items and isinstance(ga_items, list):
                 target_items = ga_items[:ITEM_LIMIT]
@@ -186,7 +214,7 @@ def main():
                         "date": now_str,
                     })
             else:
-                print("ga_items is not defined.")
+                print("ga_items is not defined after retries.")
 
         except Exception as e:
             print(f"Error: {e}")
